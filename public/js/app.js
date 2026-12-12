@@ -1,6 +1,6 @@
 import { WORDS, MAX_LENGTH, pickWords } from './words.js';
 import { fusions, hasVowel, forSpeech } from './split.js';
-import { isMatch } from './match.js';
+import { isMatch, normalize } from './match.js';
 import { canRecognize, listen } from './speech.js';
 import { canSpeak, speak, stopSpeaking } from './tts.js';
 import { confetti, jingle, stopConfetti, unlockAudio } from './effects.js';
@@ -68,6 +68,8 @@ const settings = {
 };
 
 const saveSettings = () => store.set('settings', settings);
+
+const KNOWN = new Set(WORDS.map((word) => normalize(word.text))); // см. isMatch
 
 let deck = []; // перемешанная колода, чтобы слова не повторялись, пока не пройдены все
 
@@ -395,7 +397,7 @@ function renderParts(parts, onTap) {
 // Показывает слово в нужном виде. Классы размера (word--mini и т. п.) у блока не трогает.
 function fillWord(box, word, mode, onTap) {
   for (const name of ['tiles', 'arcs', 'plain']) box.classList.toggle(`word--${name}`, name === mode);
-  box.classList.toggle('word--long', word.text.length >= 8);
+  box.style.setProperty('--len', word.text.length); // чем длиннее слово, тем мельче буквы
   if (mode === 'plain') box.textContent = word.text;
   else box.replaceChildren(...renderParts(partsOf(word), onTap));
 }
@@ -556,7 +558,7 @@ async function onMic() {
   $('heard').textContent = '';
 
   const session = listen({
-    check: (texts) => isMatch(word.text, texts),
+    check: (texts) => isMatch(word.text, texts, KNOWN),
     onHeard: (text) => { $('heard').textContent = text ? `Слышу: «${text}»` : ''; },
     maxMs: 6000 + word.syllables.length * 1500,
   });
@@ -604,6 +606,7 @@ function win() {
   const praise = PRAISE[Math.floor(Math.random() * PRAISE.length)];
   $('win-emoji').textContent = word.emoji;
   $('win-word').textContent = word.text;
+  $('win-word').style.setProperty('--len', word.text.length);
   const passed = state.index + 1;
   const isLast = passed === state.round.length;
   const isMilestone = passed % TEN === 0 && !isLast; // в длинном раунде отмечаем каждый десяток

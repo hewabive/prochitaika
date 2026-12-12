@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isMatch } from '../public/js/match.js';
+import { isMatch, normalize } from '../public/js/match.js';
+import { WORDS } from '../public/js/words.js';
 
 test('засчитывает слово, прочитанное по слогам', () => {
   assert.ok(isMatch('машина', ['ма ши на']));
@@ -32,4 +33,17 @@ test('не засчитывает другое слово', () => {
 
 test('ищет среди всех вариантов распознавания', () => {
   assert.ok(isMatch('коза', ['коса', 'коза', 'касса']));
+});
+
+test('не засчитывает похожее слово из словаря', () => {
+  const known = new Set(WORDS.map((word) => normalize(word.text)));
+  assert.ok(!isMatch('корона', ['корова'], known));
+  assert.ok(isMatch('корона', ['корова', 'корона'], known));
+  assert.ok(isMatch('корона', ['карона'], known), 'обычную ошибку распознавания по-прежнему прощаем');
+  assert.ok(isMatch('ракета', ['ра ке та'], known));
+  for (const word of WORDS) {
+    const others = WORDS.filter((other) => other !== word).map((other) => other.text);
+    assert.ok(!isMatch(word.text, others, known), word.text);
+    assert.ok(isMatch(word.text, [word.text, word.syllables.join(' ')], known), word.text);
+  }
 });

@@ -24,6 +24,14 @@ test('у каждого слова есть картинка и только р�
   }
 });
 
+test('у разных слов разные картинки', () => {
+  const seen = new Map();
+  for (const word of WORDS) {
+    assert.ok(!seen.has(word.emoji), `${word.emoji} у слов «${seen.get(word.emoji)}» и «${word.text}»`);
+    seen.set(word.emoji, word.text);
+  }
+});
+
 test('слова не повторяются', () => {
   const seen = new Set();
   for (const word of WORDS) {
