@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WORDS, MAX_LENGTH, ROUND_SIZE, pickWords } from '../public/js/words.js';
+import { WORDS, MAX_LENGTH, pickWords } from '../public/js/words.js';
 
 const VOWELS = /[аеёиоуыэюя]/g;
 const KINDS = ['open', 'closed', 'cluster'];
@@ -43,6 +43,6 @@ test('настройки отбирают слова по длине, строе
   assert.deepEqual(texts({ lengths: [] }), []);
 });
 
-test('слов хватает на раунд для каждого вида слов', () => {
-  for (const kind of KINDS) assert.ok(texts({ kinds: [kind] }).length >= ROUND_SIZE, kind);
+test('каждого вида слов хватает хотя бы на десяток', () => {
+  for (const kind of KINDS) assert.ok(texts({ kinds: [kind] }).length >= 10, kind);
 });

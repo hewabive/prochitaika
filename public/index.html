@@ -86,6 +86,17 @@
       </section>
 
       <section class="setting">
+        <h3>Слов за один раз</h3>
+        <p class="setting-hint">От 1 до 100. Кнопки меняют по 5, но можно вписать любое число. Закончить раньше можно кнопкой ←.</p>
+        <div class="stepper" data-number="roundSize">
+          <button type="button" class="step" data-step="-5" aria-label="Меньше">−</button>
+          <label class="step-value"><input type="number" inputmode="numeric" min="1" max="100" step="1" aria-label="Слов за один раз"></label>
+          <button type="button" class="step" data-step="5" aria-label="Больше">+</button>
+        </div>
+        <p class="setting-note" id="round-note" hidden></p>
+      </section>
+
+      <section class="setting">
         <h3>Сколько слогов в слове</h3>
         <p class="setting-hint">Можно отметить несколько.</p>
         <div class="options options--tight" id="lengths"></div>
@@ -159,7 +170,12 @@
       <button type="button" class="icon-btn" id="back" aria-label="В меню">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5 8 12l7.5 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
-      <div id="progress" class="progress" aria-hidden="true"></div>
+      <!-- Точки — текущий десяток слов. В длинном раунде под ними полоска: один отрезок — один десяток -->
+      <div class="progress" aria-hidden="true">
+        <div id="dots" class="dots"></div>
+        <div id="tens" class="tens" hidden></div>
+      </div>
+      <span id="count" class="count"></span>
     </header>
 
     <main class="stage">

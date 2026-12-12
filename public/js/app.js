@@ -1,4 +1,4 @@
-import { WORDS, MAX_LENGTH, ROUND_SIZE, pickWords } from './words.js';
+import { WORDS, MAX_LENGTH, pickWords } from './words.js';
 import { fusions, hasVowel, forSpeech } from './split.js';
 import { isMatch } from './match.js';
 import { canRecognize, listen } from './speech.js';
@@ -7,6 +7,8 @@ import { confetti, jingle, stopConfetti, unlockAudio } from './effects.js';
 
 // Звуки, которые дети часто ещё не выговаривают. Слова с ними можно отключить в настройках.
 const HARD_LETTERS = ['р', 'л', 'ш', 'ж', 'ч', 'щ', 'с', 'з', 'ц'];
+// Длинный раунд показываем десятками: точки — слова текущего десятка, полоска — все десятки.
+const TEN = 10;
 const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -58,6 +60,7 @@ const settings = {
   upper: store.get('upper', true),
   pause: 3,                      // сколько секунд после озвучки слога нельзя озвучить следующий
   hintLimit: null,               // сколько раз можно озвучить слоги одного слова, null — без ограничений
+  roundSize: 10,                 // сколько слов за один раз (если подходящих меньше, то все)
   lengths: [1, 2, 3],            // сколько слогов в слове, MAX_LENGTH — «столько и больше»
   kinds: ['open', 'closed'],     // строение слова, см. wordKind в split.js
   skip: [],                      // буквы, слова с которыми пропускаем
@@ -102,6 +105,7 @@ function show(screen) {
 }
 
 function goMenu() {
+  dropRound();
   state.listening?.stop(true);
   endRest();
   stopSpeaking();
@@ -143,7 +147,7 @@ function renderMenu() {
   const lengths = [...settings.lengths].sort().map((n) => (n === MAX_LENGTH ? `${n}+` : n));
   const facts = [`Слогов: ${lengths.join(', ')}`, `Пауза: ${settings.pause ? `${settings.pause} с` : 'нет'}`];
   if (settings.hintLimit !== null) facts.push(`Подсказок: ${settings.hintLimit || 'нет'}`);
-  facts.push(`Слов: ${words.length}`);
+  facts.push(`Слов за раз: ${Math.min(settings.roundSize, words.length)} из ${words.length}`);
   $('summary').textContent = ready
     ? facts.join(' · ')
     : 'С такими настройками не осталось ни одного слова. Отметьте другую длину или другие слова.';
@@ -199,7 +203,8 @@ function bindToggle(button, key, value) {
 }
 
 // Число с кнопками «−» и «+», можно вписать и своё. Границы берутся из min и max поля.
-// Если числа ещё нет (null), кнопки начинают с data-start.
+// Если числа ещё нет (null), кнопки начинают с data-start. Кнопки с шагом 5 ведут к круглым
+// числам: 12 → 15 или 10.
 function bindNumber(box) {
   const key = box.dataset.number;
   const input = box.querySelector('input');
@@ -219,7 +224,11 @@ function bindNumber(box) {
   for (const button of box.querySelectorAll('[data-step]')) {
     button.addEventListener('click', () => {
       input.blur();
-      set(settings[key] === null ? Number(box.dataset.start) : settings[key] + Number(button.dataset.step));
+      const step = Number(button.dataset.step);
+      const size = Math.abs(step);
+      const value = settings[key];
+      if (value === null) set(Number(box.dataset.start));
+      else set(step > 0 ? (Math.floor(value / size) + 1) * size : (Math.ceil(value / size) - 1) * size);
     });
   }
   // Сохраняем сразу при вводе, а не при уходе из поля: из настроек могут выйти кнопкой «Назад».
@@ -271,6 +280,8 @@ function renderSettings() {
   const left = pickWords(settings).length;
   $('words-left').textContent = left ? `Слов в игре: ${left} из ${WORDS.length}` : 'Не осталось ни одного слова!';
   $('words-left').dataset.tone = left ? '' : 'warn';
+  $('round-note').hidden = !left || left >= settings.roundSize;
+  $('round-note').textContent = `Подходящих слов сейчас только ${left}, столько и будет за раз.`;
 }
 
 // ---------- Раунд ----------
@@ -285,7 +296,7 @@ function shuffle(list) {
 
 function drawWords() {
   const words = pickWords(settings);
-  const count = Math.min(ROUND_SIZE, words.length);
+  const count = Math.min(settings.roundSize, words.length);
   const picked = [];
   while (picked.length < count) {
     if (!deck.length) deck = shuffle([...words]);
@@ -295,13 +306,33 @@ function drawWords() {
   return picked;
 }
 
+const isRoundOver = () => state.index >= state.round.length;
+
+// Раунд бросили на середине: непрочитанные слова возвращаются в колоду и попадутся первыми.
+function dropRound() {
+  const unread = state.round.slice(state.index);
+  deck = [...deck.filter((word) => !unread.includes(word)), ...unread.reverse()];
+  state.round = [];
+  state.index = 0;
+}
+
+// «←» в игре. Если хоть одно слово пройдено, сначала показываем итог: там видно звёздочки
+// и можно вернуться к тому же слову, если нажали случайно.
+function pauseRound() {
+  if (state.index === 0) return goMenu();
+  state.listening?.stop(true);
+  speechRun++;
+  stopSpeaking();
+  showDone();
+}
+
 function startRound() {
   state.round = drawWords();
   state.results = [];
   state.index = 0;
   if (!state.round.length) return goMenu();
-  show('game');
   renderTurn();
+  show('game');
 }
 
 function renderTurn() {
@@ -318,11 +349,28 @@ function renderTurn() {
 }
 
 function renderProgress() {
-  $('progress').replaceChildren(...state.round.map((_, i) => {
+  const total = state.round.length;
+  const start = Math.floor(state.index / TEN) * TEN;
+  $('dots').replaceChildren(...state.round.slice(start, start + TEN).map((_, k) => {
+    const i = start + k;
     const dot = document.createElement('span');
     const result = state.results[i];
     dot.className = 'dot' + (result === 'win' ? ' is-win' : result === 'skip' ? ' is-skip' : i === state.index ? ' is-current' : '');
     return dot;
+  }));
+
+  const long = total > TEN;
+  $('tens').hidden = !long;
+  $('count').textContent = long ? `${state.index + 1}/${total}` : '';
+  if (!long) return;
+  $('tens').replaceChildren(...Array.from({ length: Math.ceil(total / TEN) }, (_, n) => {
+    const size = Math.min(TEN, total - n * TEN);
+    const done = Math.min(size, Math.max(0, state.results.length - n * TEN));
+    const part = document.createElement('span');
+    part.className = 'ten';
+    part.style.flexGrow = size;
+    part.style.setProperty('--done', `${(done / size) * 100}%`);
+    return part;
   }));
 }
 
@@ -556,8 +604,11 @@ function win() {
   const praise = PRAISE[Math.floor(Math.random() * PRAISE.length)];
   $('win-emoji').textContent = word.emoji;
   $('win-word').textContent = word.text;
-  $('win-text').textContent = praise;
-  $('next').textContent = state.index + 1 < state.round.length ? 'Дальше →' : 'Готово! 🏆';
+  const passed = state.index + 1;
+  const isLast = passed === state.round.length;
+  const isMilestone = passed % TEN === 0 && !isLast; // в длинном раунде отмечаем каждый десяток
+  $('win-text').textContent = isMilestone ? `${praise}\nУже ${passed} слов!` : praise;
+  $('next').textContent = isLast ? 'Готово! 🏆' : 'Дальше →';
   $('win').hidden = false;
   $('next').focus({ preventScroll: true });
   confetti();
@@ -572,7 +623,7 @@ function next() {
   stopSpeaking();
   stopConfetti(); // чтобы конфетти не мешало читать следующее слово
   state.index++;
-  if (state.index >= state.round.length) return showDone();
+  if (isRoundOver()) return showDone();
   renderTurn();
 }
 
@@ -582,15 +633,21 @@ function skip() {
   next();
 }
 
+// Итог: раунд пройден или его прервали кнопкой «←» (тогда «Продолжить» возвращает к тому же слову).
 function showDone() {
   const total = state.round.length;
   const wins = state.results.filter((r) => r === 'win').length;
   $('done-emoji').textContent = wins === total ? '🏆' : wins > 0 ? '🎉' : '🙂';
   $('done-title').textContent = wins === total ? 'Ура! Все слова прочитаны!' : wins > 0 ? 'Хорошая работа!' : 'Попробуем ещё?';
   $('done-text').textContent = `Прочитано слов: ${wins} из ${total}`;
-  $('done-stars').textContent = '⭐'.repeat(wins);
+  $('done-stars').classList.toggle('done-stars--many', wins > TEN); // ряды по десять
+  $('done-stars').replaceChildren(...Array.from({ length: wins }, () => {
+    const star = document.createElement('span');
+    star.textContent = '⭐';
+    return star;
+  }));
   show('done');
-  if (wins) {
+  if (wins && isRoundOver()) {
     confetti();
     jingle();
   }
@@ -599,13 +656,13 @@ function showDone() {
 // ---------- Запуск ----------
 
 $('mic').addEventListener('click', onMic);
-$('back').addEventListener('click', goMenu);
+$('back').addEventListener('click', pauseRound);
 $('hint').addEventListener('click', showHint);
 $('listen-word').addEventListener('click', listenWord);
 $('accept').addEventListener('click', win);
 $('skip').addEventListener('click', skip);
 $('next').addEventListener('click', next);
-$('again').addEventListener('click', startRound);
+$('again').addEventListener('click', () => (isRoundOver() ? startRound() : show('game')));
 $('play').addEventListener('click', () => { unlockAudio(); startRound(); });
 $('to-menu').addEventListener('click', goMenu);
 $('open-settings').addEventListener('click', () => { renderSettings(); show('settings'); });
