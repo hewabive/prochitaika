@@ -64,8 +64,25 @@
 
       <section class="setting">
         <h3>Пауза между подсказками</h3>
-        <p class="setting-hint">Сколько секунд после озвучки слога нельзя послушать следующий. За это время ребёнок пробует прочитать сам.</p>
-        <div class="options options--tight" id="pauses"></div>
+        <p class="setting-hint">Сколько секунд после озвучки слога нельзя послушать следующий. За это время ребёнок пробует прочитать сам. 0 — без паузы.</p>
+        <div class="stepper" data-number="pause">
+          <button type="button" class="step" data-step="-1" aria-label="Меньше">−</button>
+          <label class="step-value"><input type="number" inputmode="numeric" min="0" max="600" step="1" aria-label="Пауза в секундах"><span>сек</span></label>
+          <button type="button" class="step" data-step="1" aria-label="Больше">+</button>
+        </div>
+      </section>
+
+      <section class="setting">
+        <h3>Подсказок на одно слово</h3>
+        <p class="setting-hint">Сколько раз можно послушать слоги в одном слове, от 0 до 10. Кнопка «Послушать» после двух неудач появится всё равно.</p>
+        <div class="options options--rows">
+          <button type="button" class="option option--link" id="no-limit">Без ограничений</button>
+          <div class="stepper" data-number="hintLimit" data-start="3">
+            <button type="button" class="step" data-step="-1" aria-label="Меньше">−</button>
+            <label class="step-value"><input type="number" inputmode="numeric" min="0" max="10" step="1" placeholder="∞" aria-label="Подсказок на одно слово"></label>
+            <button type="button" class="step" data-step="1" aria-label="Больше">+</button>
+          </div>
+        </div>
       </section>
 
       <section class="setting">
@@ -155,6 +172,8 @@
         </span>
         <span id="tip-text"></span>
       </p>
+      <!-- Сколько подсказок осталось на это слово (настройка hintLimit) -->
+      <p id="hints-left" class="hints-left" role="img" hidden></p>
       <button type="button" id="hint" class="chip" hidden>💡 Подсказка</button>
     </main>
 

@@ -7,8 +7,6 @@ import { confetti, jingle, stopConfetti, unlockAudio } from './effects.js';
 
 // Звуки, которые дети часто ещё не выговаривают. Слова с ними можно отключить в настройках.
 const HARD_LETTERS = ['р', 'л', 'ш', 'ж', 'ч', 'щ', 'с', 'з', 'ц'];
-// Сколько секунд после озвучки слога нельзя озвучить следующий.
-const PAUSES = [0, 3, 5, 7, 10, 15];
 const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -18,6 +16,8 @@ const TIPS = {
   plain: 'Прочитай слово целиком',
 };
 const REST_TIP = 'Твоя очередь читать!';
+const NO_HINTS_TIP = 'Подсказок больше нет. Читай!';
+const SPEAKER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/></svg>';
 
 const PRAISE = ['Молодец!', 'Отлично!', 'Здорово!', 'Умница!', 'Супер!', 'Так держать!'];
 
@@ -56,7 +56,8 @@ const settings = {
   display: 'arcs',
   split: 'fusions',              // 'fusions' (ко-ш-ка) или 'syllables' (кош-ка)
   upper: store.get('upper', true),
-  pause: 3,                      // секунды, одно из PAUSES
+  pause: 3,                      // сколько секунд после озвучки слога нельзя озвучить следующий
+  hintLimit: null,               // сколько раз можно озвучить слоги одного слова, null — без ограничений
   lengths: [1, 2, 3],            // сколько слогов в слове, MAX_LENGTH — «столько и больше»
   kinds: ['open', 'closed'],     // строение слова, см. wordKind в split.js
   skip: [],                      // буквы, слова с которыми пропускаем
@@ -77,7 +78,8 @@ const state = {
   results: [],     // 'win' | 'skip' по каждому слову
   index: 0,
   fails: 0,
-  hint: false,
+  hint: false,     // включены ли дужки в режиме «Просто слово»
+  hintsUsed: 0,    // сколько раз озвучены слоги текущего слова
   listening: null, // активная сессия распознавания
 };
 let speechRun = 0; // номер текущей озвучки, чтобы новая прерывала старую
@@ -139,8 +141,11 @@ function renderMenu() {
   $('preview').hidden = !ready;
   if (ready) fillWord($('preview'), words[0], settings.display);
   const lengths = [...settings.lengths].sort().map((n) => (n === MAX_LENGTH ? `${n}+` : n));
+  const facts = [`Слогов: ${lengths.join(', ')}`, `Пауза: ${settings.pause ? `${settings.pause} с` : 'нет'}`];
+  if (settings.hintLimit !== null) facts.push(`Подсказок: ${settings.hintLimit || 'нет'}`);
+  facts.push(`Слов: ${words.length}`);
   $('summary').textContent = ready
-    ? `Слогов: ${lengths.join(', ')} · Пауза: ${settings.pause ? `${settings.pause} с` : 'нет'} · Слов: ${words.length}`
+    ? facts.join(' · ')
     : 'С такими настройками не осталось ни одного слова. Отметьте другую длину или другие слова.';
   $('filter-note').hidden = settings.skip.length === 0;
   $('filter-note').textContent = 'Пропускаем слова с буквами: ' + settings.skip.map((l) => l.toUpperCase()).join(', ');
@@ -193,6 +198,38 @@ function bindToggle(button, key, value) {
   });
 }
 
+// Число с кнопками «−» и «+», можно вписать и своё. Границы берутся из min и max поля.
+// Если числа ещё нет (null), кнопки начинают с data-start.
+function bindNumber(box) {
+  const key = box.dataset.number;
+  const input = box.querySelector('input');
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const set = (value) => {
+    settings[key] = Math.min(max, Math.max(min, Math.round(value)));
+    saveSettings();
+    renderSettings();
+  };
+  const refresh = () => {
+    if (document.activeElement !== input) input.value = settings[key] ?? ''; // не мешаем печатать
+    for (const button of box.querySelectorAll('[data-step]')) {
+      button.disabled = settings[key] === (button.dataset.step > 0 ? max : min);
+    }
+  };
+  for (const button of box.querySelectorAll('[data-step]')) {
+    button.addEventListener('click', () => {
+      input.blur();
+      set(settings[key] === null ? Number(box.dataset.start) : settings[key] + Number(button.dataset.step));
+    });
+  }
+  // Сохраняем сразу при вводе, а не при уходе из поля: из настроек могут выйти кнопкой «Назад».
+  input.addEventListener('input', () => { if (input.value !== '') set(Number(input.value)); });
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('blur', refresh);
+  input.addEventListener('keydown', (event) => { if (event.key === 'Enter') input.blur(); });
+  optionRefreshers.push(refresh);
+}
+
 function makeButton(className, text) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -207,12 +244,9 @@ function setupSettings() {
   for (const button of document.querySelectorAll('[data-case]')) bindChoice(button, 'upper', button.dataset.case === 'upper');
   for (const button of document.querySelectorAll('[data-kind]')) bindToggle(button, 'kinds', button.dataset.kind);
 
-  $('pauses').replaceChildren(...PAUSES.map((seconds) => {
-    const button = makeButton('option option--num', seconds || 'Нет');
-    if (seconds) button.setAttribute('aria-label', `${seconds} секунд`);
-    bindChoice(button, 'pause', seconds);
-    return button;
-  }));
+  for (const box of document.querySelectorAll('[data-number]')) bindNumber(box);
+  bindChoice($('no-limit'), 'hintLimit', null);
+
   $('lengths').replaceChildren(...Array.from({ length: MAX_LENGTH }, (_, i) => {
     const button = makeButton('option option--num', i + 1 === MAX_LENGTH ? `${i + 1}+` : i + 1);
     bindToggle(button, 'lengths', i + 1);
@@ -273,6 +307,7 @@ function startRound() {
 function renderTurn() {
   state.fails = 0;
   state.hint = false;
+  state.hintsUsed = 0;
   endRest();
   renderProgress();
   renderWord();
@@ -329,12 +364,38 @@ function showHint() {
 
 function renderWord() {
   fillWord($('word'), currentWord(), displayMode(), saySyllable);
+  renderHintsLeft();
   renderTip();
   $('hint').hidden = !canHint();
 }
 
 function renderTip() {
-  $('tip-text').textContent = isResting() ? REST_TIP : TIPS[displayMode()];
+  const mode = displayMode();
+  let tip = TIPS[mode];
+  if (isResting()) tip = REST_TIP;
+  else if (mode !== 'plain' && hintsLeft() === 0) tip = settings.hintLimit ? NO_HINTS_TIP : 'Прочитай слово по слогам';
+  $('tip-text').textContent = tip;
+}
+
+// ---------- Ограничение подсказок ----------
+// Под словом столько динамиков, сколько раз можно послушать слоги. Использованные бледнеют,
+// а когда подсказки кончились, бледнеют и дужки: слоги больше не озвучиваются.
+
+const hintsLeft = () => (settings.hintLimit === null ? Infinity : Math.max(0, settings.hintLimit - state.hintsUsed));
+
+function renderHintsLeft() {
+  const left = hintsLeft();
+  $('game').classList.toggle('is-out', left === 0);
+  const box = $('hints-left');
+  box.hidden = !settings.hintLimit || displayMode() === 'plain'; // пока слогов не видно, слушать нечего
+  if (box.hidden) return;
+  box.setAttribute('aria-label', `Осталось подсказок: ${left}`);
+  box.replaceChildren(...Array.from({ length: settings.hintLimit }, (_, i) => {
+    const pip = document.createElement('span');
+    pip.className = 'pip' + (i < left ? '' : ' is-used');
+    pip.innerHTML = SPEAKER;
+    return pip;
+  }));
 }
 
 function restartAnimation(element, className) {
@@ -384,7 +445,7 @@ function endRest(ready = false) {
 }
 
 function saySyllable(syllable, element) {
-  if (isResting()) {
+  if (isResting() || hintsLeft() === 0) {
     restartAnimation(element, 'is-waiting');
     restartAnimation($('rest'), 'is-waiting');
     return;
@@ -393,7 +454,10 @@ function saySyllable(syllable, element) {
   speechRun++;
   pulse(element);
   const spoken = speak(forSpeech(syllable), { rate: 0.7 });
-  if (settings.pause > 0) startRest(settings.pause, spoken);
+  state.hintsUsed++;
+  renderHintsLeft();
+  if (hintsLeft() === 0) renderTip(); // ждать больше нечего, пауза не нужна
+  else if (settings.pause > 0) startRest(settings.pause, spoken);
 }
 
 async function listenWord() {
