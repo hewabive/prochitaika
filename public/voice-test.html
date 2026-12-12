@@ -21,9 +21,11 @@
     button:active { background: var(--accent); }
     button:disabled { background: var(--line); color: var(--muted); }
     #voice { font-size: 14px; }
+    .back { display: inline-block; margin-bottom: 12px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-weight: 700; text-decoration: none; }
   </style>
 </head>
 <body>
+  <a class="back" id="back" href="./">← Назад</a>
   <h1>Проверка озвучки слогов</h1>
   <p>Нажимайте на слоги в каждой строке и запомните номера строк, где слог звучит правильно. Слоги для проверки можно вписать свои, через пробел.</p>
   <form id="form">
@@ -113,6 +115,15 @@
       input.blur();
       history.replaceState(null, '', '#' + encodeURIComponent(input.value.trim()));
       render(input.value);
+    });
+
+    // Если пришли из настроек, возвращаемся по истории, чтобы системная «Назад» в приложении
+    // работала как обычно. Если страницу открыли напрямую, ссылка просто ведёт в приложение.
+    document.getElementById('back').addEventListener('click', (event) => {
+      speechSynthesis.cancel();
+      if (!document.referrer.startsWith(location.origin) || history.length < 2) return;
+      event.preventDefault();
+      history.back();
     });
 
     const showVoice = () => {

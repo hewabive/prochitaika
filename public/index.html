@@ -24,8 +24,13 @@
       <h1>Прочитайка</h1>
       <p class="tagline">Читаем по слогам</p>
     </header>
-    <div id="levels" class="levels"></div>
-    <p id="filter-note" class="filter-note" hidden></p>
+    <div class="play-card">
+      <p class="stars"><span aria-hidden="true">⭐</span> <span id="stars">0</span></p>
+      <div id="preview" class="word word--preview cased" aria-hidden="true"></div>
+      <button type="button" class="big-btn" id="play">Читать →</button>
+    </div>
+    <p id="summary" class="summary"></p>
+    <p id="filter-note" class="summary" hidden></p>
     <p id="warning" class="warning" hidden></p>
   </section>
 
@@ -39,6 +44,61 @@
     </header>
 
     <div class="settings">
+      <section class="setting">
+        <h3>Как показывать слово</h3>
+        <div class="options options--rows">
+          <button type="button" class="option option--row" data-display="tiles">
+            <span class="word word--mini cased" id="example-tiles"></span>
+            <span class="option-text">Слоги на отдельных плашках</span>
+          </button>
+          <button type="button" class="option option--row" data-display="arcs">
+            <span class="word word--mini cased" id="example-arcs"></span>
+            <span class="option-text">Слово целиком, слоги под дужками</span>
+          </button>
+          <button type="button" class="option option--row" data-display="plain">
+            <span class="word word--mini cased" id="example-plain"></span>
+            <span class="option-text">Просто слово, дужки по кнопке «Подсказка»</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="setting">
+        <h3>Пауза между подсказками</h3>
+        <p class="setting-hint">Сколько секунд после озвучки слога нельзя послушать следующий. За это время ребёнок пробует прочитать сам.</p>
+        <div class="options options--tight" id="pauses"></div>
+      </section>
+
+      <section class="setting">
+        <h3>Сколько слогов в слове</h3>
+        <p class="setting-hint">Можно отметить несколько.</p>
+        <div class="options options--tight" id="lengths"></div>
+      </section>
+
+      <section class="setting">
+        <h3>Какие слова</h3>
+        <p class="setting-hint">От простых к трудным. Можно отметить несколько.</p>
+        <div class="options options--rows">
+          <button type="button" class="option option--row" data-kind="open">
+            <span class="option-sample cased">лиса</span>
+            <span class="option-text">Каждая согласная — с гласной</span>
+          </button>
+          <button type="button" class="option option--row" data-kind="closed">
+            <span class="option-sample cased">лимон</span>
+            <span class="option-text">Согласная на конце слова</span>
+          </button>
+          <button type="button" class="option option--row" data-kind="cluster">
+            <span class="option-sample cased">кошка</span>
+            <span class="option-text">Две или три согласные рядом</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="setting">
+        <h3>Пропускать слова с буквами</h3>
+        <p class="setting-hint">Если ребёнок пока не выговаривает звук, распознавание может не понять слово. Отмеченные буквы не будут попадаться.</p>
+        <div class="letters" id="skip-letters"></div>
+      </section>
+
       <section class="setting">
         <h3>Как делить слово</h3>
         <p class="setting-hint">Слияние согласной с гласной — под дужкой. Буква, которую читают отдельно, отмечена точкой.</p>
@@ -63,14 +123,17 @@
       </section>
 
       <section class="setting">
-        <h3>Пропускать слова с буквами</h3>
-        <p class="setting-hint">Если ребёнок пока не выговаривает звук, распознавание может не понять слово. Отмеченные буквы не будут попадаться.</p>
-        <div class="letters" id="skip-letters"></div>
-        <p class="setting-hint" id="words-left"></p>
+        <h3>Озвучка слогов</h3>
+        <p class="setting-hint">Если какой-то слог звучит неправильно, здесь можно послушать разные варианты и запомнить номер лучшего.</p>
+        <a class="option option--link" href="voice-test.html">Проверить озвучку →</a>
       </section>
     </div>
 
-    <button type="button" class="big-btn" id="settings-done">Готово</button>
+    <!-- Прилипает к низу экрана, чтобы сразу было видно, сколько слов осталось -->
+    <footer class="settings-foot">
+      <p id="words-left" class="words-left" aria-live="polite"></p>
+      <button type="button" class="big-btn" id="settings-done">Готово</button>
+    </footer>
   </section>
 
   <!-- Игра -->
@@ -80,11 +143,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5 8 12l7.5 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <div id="progress" class="progress" aria-hidden="true"></div>
-      <span class="level-tag" id="level-tag"></span>
     </header>
 
     <main class="stage">
-      <div id="word" class="word"></div>
+      <div id="word" class="word cased"></div>
       <p id="tip" class="tip">
         <!-- Пауза между озвучками: кружок заполняется, пока слоги «отдыхают» -->
         <span id="rest" class="rest" aria-hidden="true">

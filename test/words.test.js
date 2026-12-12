@@ -1,42 +1,48 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, ROUND_SIZE } from '../public/js/words.js';
+import { WORDS, MAX_LENGTH, ROUND_SIZE, pickWords } from '../public/js/words.js';
 
 const VOWELS = /[аеёиоуыэюя]/g;
+const KINDS = ['open', 'closed', 'cluster'];
+const LENGTHS = Array.from({ length: MAX_LENGTH }, (_, i) => i + 1);
+
+const texts = (filter) => pickWords({ lengths: LENGTHS, kinds: KINDS, skip: [], ...filter }).map((word) => word.text);
 
 test('в каждом слоге ровно одна гласная', () => {
-  for (const level of LEVELS) {
-    for (const word of level.words) {
-      for (const syllable of word.syllables) {
-        const vowels = syllable.match(VOWELS) ?? [];
-        assert.equal(vowels.length, 1, `уровень ${level.id}: «${word.syllables.join('-')}», слог «${syllable}»`);
-      }
+  for (const word of WORDS) {
+    for (const syllable of word.syllables) {
+      const vowels = syllable.match(VOWELS) ?? [];
+      assert.equal(vowels.length, 1, `«${word.syllables.join('-')}», слог «${syllable}»`);
     }
   }
 });
 
 test('у каждого слова есть картинка и только русские буквы', () => {
-  for (const level of LEVELS) {
-    for (const word of level.words) {
-      assert.match(word.text, /^[а-яё]+$/, `уровень ${level.id}: «${word.text}»`);
-      assert.ok(word.emoji, `нет картинки у «${word.text}»`);
-    }
+  for (const word of WORDS) {
+    assert.match(word.text, /^[а-яё]+$/, `«${word.text}»`);
+    assert.ok(word.emoji, `нет картинки у «${word.text}»`);
   }
 });
 
-test('слова не повторяются и на каждом уровне хватает слов на раунд', () => {
+test('слова не повторяются', () => {
   const seen = new Set();
-  for (const level of LEVELS) {
-    assert.ok(level.words.length >= ROUND_SIZE, `на уровне ${level.id} меньше ${ROUND_SIZE} слов`);
-    for (const word of level.words) {
-      assert.ok(!seen.has(word.text), `слово «${word.text}» встречается дважды`);
-      seen.add(word.text);
-    }
+  for (const word of WORDS) {
+    assert.ok(!seen.has(word.text), `слово «${word.text}» встречается дважды`);
+    seen.add(word.text);
   }
 });
 
-test('пауза между озвучками задана числом секунд', () => {
-  for (const level of LEVELS) {
-    assert.ok(Number.isFinite(level.pause) && level.pause >= 0, `уровень ${level.id}: pause = ${level.pause}`);
-  }
+test('настройки отбирают слова по длине, строению и буквам', () => {
+  assert.equal(texts({}).length, WORDS.length);
+  assert.ok(texts({ lengths: [1] }).includes('кот'));
+  assert.ok(!texts({ lengths: [1] }).includes('мама'));
+  assert.ok(texts({ lengths: [MAX_LENGTH] }).includes('мороженое'), 'пять слогов попадают в «4+»');
+  assert.ok(texts({ kinds: ['open'] }).includes('собака'));
+  assert.ok(!texts({ kinds: ['open', 'closed'] }).includes('кошка'));
+  assert.ok(texts({ skip: ['р', 'ш'] }).every((text) => !/[рш]/.test(text)));
+  assert.deepEqual(texts({ lengths: [] }), []);
+});
+
+test('слов хватает на раунд для каждого вида слов', () => {
+  for (const kind of KINDS) assert.ok(texts({ kinds: [kind] }).length >= ROUND_SIZE, kind);
 });

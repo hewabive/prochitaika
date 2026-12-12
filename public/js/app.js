@@ -1,4 +1,4 @@
-import { LEVELS, ROUND_SIZE } from './words.js';
+import { WORDS, MAX_LENGTH, ROUND_SIZE, pickWords } from './words.js';
 import { fusions, hasVowel, forSpeech } from './split.js';
 import { isMatch } from './match.js';
 import { canRecognize, listen } from './speech.js';
@@ -7,6 +7,8 @@ import { confetti, jingle, stopConfetti, unlockAudio } from './effects.js';
 
 // Звуки, которые дети часто ещё не выговаривают. Слова с ними можно отключить в настройках.
 const HARD_LETTERS = ['р', 'л', 'ш', 'ж', 'ч', 'щ', 'с', 'з', 'ц'];
+// Сколько секунд после озвучки слога нельзя озвучить следующий.
+const PAUSES = [0, 3, 5, 7, 10, 15];
 const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -45,22 +47,32 @@ const store = {
   },
 };
 
-const decks = new Map(); // перемешанные колоды по уровням, чтобы слова не повторялись подряд
-
+// Уровней нет: взрослый сам подбирает под ребёнка вид слова, паузу и набор слов.
 const settings = {
+  // Как показывать слово:
+  //   tiles — каждый слог на отдельной плашке, нажатие озвучивает слог;
+  //   arcs  — слово целиком, слоги разного цвета с дужками, нажатие озвучивает слог;
+  //   plain — просто слово; кнопка «Подсказка» включает дужки.
+  display: 'arcs',
   split: 'fusions',              // 'fusions' (ко-ш-ка) или 'syllables' (кош-ка)
   upper: store.get('upper', true),
+  pause: 3,                      // секунды, одно из PAUSES
+  lengths: [1, 2, 3],            // сколько слогов в слове, MAX_LENGTH — «столько и больше»
+  kinds: ['open', 'closed'],     // строение слова, см. wordKind в split.js
   skip: [],                      // буквы, слова с которыми пропускаем
   ...store.get('settings', {}),
 };
 
-function saveSettings() {
-  store.set('settings', settings);
-  decks.clear();
-}
+const saveSettings = () => store.set('settings', settings);
+
+let deck = []; // перемешанная колода, чтобы слова не повторялись, пока не пройдены все
+
+// Прочитанные слова за всё время. Раньше звёздочки считались по уровням
+// (ключ stars: { 1: 12, 2: 30 }), складываем их, чтобы они не пропали.
+const getStars = () => store.get('starCount', null)
+  ?? Object.values(store.get('stars', {})).reduce((sum, n) => sum + n, 0);
 
 const state = {
-  level: null,
   round: [],       // слова текущего раунда
   results: [],     // 'win' | 'skip' по каждому слову
   index: 0,
@@ -71,7 +83,6 @@ const state = {
 let speechRun = 0; // номер текущей озвучки, чтобы новая прерывала старую
 
 const currentWord = () => state.round[state.index];
-const playableWords = (level) => level.words.filter((word) => !settings.skip.some((letter) => word.text.includes(letter)));
 const partsOf = (word) => (settings.split === 'fusions' ? fusions(word.text) : word.syllables);
 
 // ---------- Экраны ----------
@@ -120,40 +131,23 @@ function enterFullscreen() {
 // ---------- Меню ----------
 
 function renderMenu() {
-  const stars = store.get('stars', {});
-  $('levels').replaceChildren(...LEVELS.map((level) => {
-    const available = playableWords(level).length;
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'level-card';
-    card.disabled = available === 0;
-    card.style.setProperty('--level', level.color);
-    card.innerHTML = `
-      <span class="level-num">${level.id}</span>
-      <span class="level-body">
-        <span class="level-title"></span>
-        <span class="level-example cased"></span>
-        <span class="level-about"></span>
-      </span>
-      <span class="level-stars"><span aria-hidden="true">⭐</span> ${stars[level.id] || 0}</span>`;
-    card.querySelector('.level-title').textContent = level.title;
-    card.querySelector('.level-example').textContent = level.example;
-    card.querySelector('.level-about').textContent = available ? level.about : 'Все слова со звуками, которые сейчас пропускаем';
-    card.addEventListener('click', () => {
-      unlockAudio();
-      startRound(level);
-    });
-    return card;
-  }));
+  const words = pickWords(settings);
+  const ready = words.length > 0;
+  $('stars').textContent = getStars();
+  $('play').disabled = !ready;
+  // Пример показывает, как слова будут выглядеть с текущими настройками.
+  $('preview').hidden = !ready;
+  if (ready) fillWord($('preview'), words[0], settings.display);
+  const lengths = [...settings.lengths].sort().map((n) => (n === MAX_LENGTH ? `${n}+` : n));
+  $('summary').textContent = ready
+    ? `Слогов: ${lengths.join(', ')} · Пауза: ${settings.pause ? `${settings.pause} с` : 'нет'} · Слов: ${words.length}`
+    : 'С такими настройками не осталось ни одного слова. Отметьте другую длину или другие слова.';
   $('filter-note').hidden = settings.skip.length === 0;
   $('filter-note').textContent = 'Пропускаем слова с буквами: ' + settings.skip.map((l) => l.toUpperCase()).join(', ');
 }
 
 function applyCase() {
   document.body.classList.toggle('upper', settings.upper);
-  for (const button of document.querySelectorAll('[data-case]')) {
-    button.setAttribute('aria-pressed', String((button.dataset.case === 'upper') === settings.upper));
-  }
 }
 
 function checkSupport() {
@@ -170,31 +164,79 @@ function checkSupport() {
 
 // ---------- Настройки ----------
 
-function renderSettings() {
-  for (const button of document.querySelectorAll('[data-split]')) {
-    button.setAttribute('aria-pressed', String(button.dataset.split === settings.split));
+const optionRefreshers = [];
+
+// Кнопка настройки: на экране отмечена, если выбрана; после нажатия всё сохраняется сразу.
+function bindOption(button, isOn, change) {
+  const refresh = () => button.setAttribute('aria-pressed', String(isOn()));
+  button.addEventListener('click', () => {
+    change();
+    saveSettings();
+    applyCase();
+    renderSettings();
+  });
+  optionRefreshers.push(refresh);
+}
+
+const toggled = (list, item) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+
+// Один вариант из нескольких.
+function bindChoice(button, key, value) {
+  bindOption(button, () => settings[key] === value, () => { settings[key] = value; });
+}
+
+// Можно отметить несколько. Все такие настройки отбирают слова, поэтому колода собирается заново.
+function bindToggle(button, key, value) {
+  bindOption(button, () => settings[key].includes(value), () => {
+    settings[key] = toggled(settings[key], value);
+    deck = [];
+  });
+}
+
+function makeButton(className, text) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = text;
+  return button;
+}
+
+function setupSettings() {
+  for (const button of document.querySelectorAll('[data-display]')) bindChoice(button, 'display', button.dataset.display);
+  for (const button of document.querySelectorAll('[data-split]')) bindChoice(button, 'split', button.dataset.split);
+  for (const button of document.querySelectorAll('[data-case]')) bindChoice(button, 'upper', button.dataset.case === 'upper');
+  for (const button of document.querySelectorAll('[data-kind]')) bindToggle(button, 'kinds', button.dataset.kind);
+
+  $('pauses').replaceChildren(...PAUSES.map((seconds) => {
+    const button = makeButton('option option--num', seconds || 'Нет');
+    if (seconds) button.setAttribute('aria-label', `${seconds} секунд`);
+    bindChoice(button, 'pause', seconds);
+    return button;
+  }));
+  $('lengths').replaceChildren(...Array.from({ length: MAX_LENGTH }, (_, i) => {
+    const button = makeButton('option option--num', i + 1 === MAX_LENGTH ? `${i + 1}+` : i + 1);
+    bindToggle(button, 'lengths', i + 1);
+    return button;
+  }));
+  $('skip-letters').replaceChildren(...HARD_LETTERS.map((letter) => {
+    const button = makeButton('letter cased', letter);
+    bindToggle(button, 'skip', letter);
+    return button;
+  }));
+
+  for (const mode of ['tiles', 'arcs', 'plain']) {
+    const example = WORDS.find((word) => word.text === 'лиса');
+    fillWord($(`example-${mode}`), example, mode);
   }
   $('example-fusions').replaceChildren(...renderParts(fusions('кошка')));
   $('example-syllables').replaceChildren(...renderParts(['кош', 'ка']));
-  applyCase();
-  $('skip-letters').replaceChildren(...HARD_LETTERS.map((letter) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'letter cased';
-    button.textContent = letter;
-    button.setAttribute('aria-pressed', String(settings.skip.includes(letter)));
-    button.addEventListener('click', () => {
-      settings.skip = settings.skip.includes(letter)
-        ? settings.skip.filter((l) => l !== letter)
-        : [...settings.skip, letter];
-      saveSettings();
-      renderSettings();
-    });
-    return button;
-  }));
-  const total = LEVELS.reduce((n, level) => n + level.words.length, 0);
-  const left = LEVELS.reduce((n, level) => n + playableWords(level).length, 0);
-  $('words-left').textContent = `Слов в игре: ${left} из ${total}`;
+}
+
+function renderSettings() {
+  for (const refresh of optionRefreshers) refresh();
+  const left = pickWords(settings).length;
+  $('words-left').textContent = left ? `Слов в игре: ${left} из ${WORDS.length}` : 'Не осталось ни одного слова!';
+  $('words-left').dataset.tone = left ? '' : 'warn';
 }
 
 // ---------- Раунд ----------
@@ -207,30 +249,23 @@ function shuffle(list) {
   return list;
 }
 
-function drawWords(level) {
-  const words = playableWords(level);
+function drawWords() {
+  const words = pickWords(settings);
   const count = Math.min(ROUND_SIZE, words.length);
   const picked = [];
   while (picked.length < count) {
-    let deck = decks.get(level.id);
-    if (!deck?.length) {
-      deck = shuffle([...words]);
-      decks.set(level.id, deck);
-    }
+    if (!deck.length) deck = shuffle([...words]);
     const word = deck.pop();
     if (!picked.includes(word)) picked.push(word);
   }
   return picked;
 }
 
-function startRound(level) {
-  state.level = level;
-  state.round = drawWords(level);
+function startRound() {
+  state.round = drawWords();
   state.results = [];
   state.index = 0;
   if (!state.round.length) return goMenu();
-  $('level-tag').textContent = `Ур. ${level.id}`;
-  document.documentElement.style.setProperty('--level', level.color);
   show('game');
   renderTurn();
 }
@@ -274,21 +309,28 @@ function renderParts(parts, onTap) {
   });
 }
 
-const displayMode = () => (state.level.display === 'plain' && state.hint ? 'arcs' : state.level.display);
+// Показывает слово в нужном виде. Классы размера (word--mini и т. п.) у блока не трогает.
+function fillWord(box, word, mode, onTap) {
+  for (const name of ['tiles', 'arcs', 'plain']) box.classList.toggle(`word--${name}`, name === mode);
+  box.classList.toggle('word--long', word.text.length >= 8);
+  if (mode === 'plain') box.textContent = word.text;
+  else box.replaceChildren(...renderParts(partsOf(word), onTap));
+}
+
+// «Подсказка» в режиме «Просто слово» включает дужки.
+const canHint = () => settings.display === 'plain' && !state.hint;
+const displayMode = () => (settings.display === 'plain' && state.hint ? 'arcs' : settings.display);
+
+function showHint() {
+  if (!canHint()) return;
+  state.hint = true;
+  renderWord();
+}
 
 function renderWord() {
-  const word = currentWord();
-  const mode = displayMode();
-  const box = $('word');
-  box.className = `word word--${mode} cased`;
-  if (word.text.length >= 8) box.classList.add('word--long');
-  if (mode === 'plain') {
-    box.textContent = word.text;
-  } else {
-    box.replaceChildren(...renderParts(partsOf(word), saySyllable));
-  }
+  fillWord($('word'), currentWord(), displayMode(), saySyllable);
   renderTip();
-  $('hint').hidden = state.level.display !== 'plain' || state.hint;
+  $('hint').hidden = !canHint();
 }
 
 function renderTip() {
@@ -306,8 +348,9 @@ const pulse = (element) => restartAnimation(element, 'is-speaking');
 
 // ---------- Пауза между озвучками ----------
 // Чтобы ребёнок не нажимал слог за слогом, а пробовал читать сам, после озвучки слоги
-// «отдыхают» (pause в words.js; на первом уровне паузы нет). Пока идёт пауза, рядом
-// с подсказкой заполняется кружок с динамиком, дужки бледнеют и постепенно наливаются цветом.
+// «отдыхают» (настройка pause, 0 — без паузы). Пока идёт пауза, рядом с подсказкой
+// заполняется кружок с динамиком, дужки бледнеют и постепенно наливаются цветом,
+// а плашки остаются вдавленными.
 // Нажатие на слог в это время только покачивает его и кружок.
 
 let restTimer = 0;
@@ -350,16 +393,13 @@ function saySyllable(syllable, element) {
   speechRun++;
   pulse(element);
   const spoken = speak(forSpeech(syllable), { rate: 0.7 });
-  if (state.level.pause > 0) startRest(state.level.pause, spoken);
+  if (settings.pause > 0) startRest(settings.pause, spoken);
 }
 
 async function listenWord() {
   state.listening?.stop(true);
   const run = ++speechRun;
-  if (state.level.display === 'plain' && !state.hint) {
-    state.hint = true;
-    renderWord();
-  }
+  showHint();
   const word = currentWord();
   const parts = partsOf(word);
   const elements = $('word').querySelectorAll('.syl');
@@ -434,11 +474,7 @@ function fail(heard) {
   }
   $('helpers').hidden = false;
   $('listen-word').hidden = state.fails < 2;
-  // После двух неудач на «целом слове» сами показываем дужки.
-  if (state.fails >= 2 && state.level.display === 'plain' && !state.hint) {
-    state.hint = true;
-    renderWord();
-  }
+  if (state.fails >= 2) showHint(); // после двух неудач сами показываем дужки
 }
 
 // ---------- Победа ----------
@@ -448,9 +484,7 @@ function win() {
   state.listening?.stop(true);
   const word = currentWord();
   state.results[state.index] = 'win';
-  const stars = store.get('stars', {});
-  stars[state.level.id] = (stars[state.level.id] || 0) + 1;
-  store.set('stars', stars);
+  store.set('starCount', getStars() + 1);
   renderProgress();
   setStatus('');
   $('heard').textContent = '';
@@ -491,8 +525,6 @@ function showDone() {
   $('done-title').textContent = wins === total ? 'Ура! Все слова прочитаны!' : wins > 0 ? 'Хорошая работа!' : 'Попробуем ещё?';
   $('done-text').textContent = `Прочитано слов: ${wins} из ${total}`;
   $('done-stars').textContent = '⭐'.repeat(wins);
-  // Кнопки «На следующий уровень» тут нет: главное действие — продолжать на этом же
-  // уровне, а сменить уровень взрослый может через меню.
   show('done');
   if (wins) {
     confetti();
@@ -504,40 +536,31 @@ function showDone() {
 
 $('mic').addEventListener('click', onMic);
 $('back').addEventListener('click', goMenu);
-$('hint').addEventListener('click', () => { state.hint = true; renderWord(); });
+$('hint').addEventListener('click', showHint);
 $('listen-word').addEventListener('click', listenWord);
 $('accept').addEventListener('click', win);
 $('skip').addEventListener('click', skip);
 $('next').addEventListener('click', next);
-$('again').addEventListener('click', () => startRound(state.level));
+$('again').addEventListener('click', startRound);
+$('play').addEventListener('click', () => { unlockAudio(); startRound(); });
 $('to-menu').addEventListener('click', goMenu);
 $('open-settings').addEventListener('click', () => { renderSettings(); show('settings'); });
 $('settings-back').addEventListener('click', goMenu);
 $('settings-done').addEventListener('click', goMenu);
-for (const button of document.querySelectorAll('[data-case]')) {
-  button.addEventListener('click', () => {
-    settings.upper = button.dataset.case === 'upper';
-    saveSettings();
-    applyCase();
-  });
-}
-for (const button of document.querySelectorAll('[data-split]')) {
-  button.addEventListener('click', () => {
-    settings.split = button.dataset.split;
-    saveSettings();
-    renderSettings();
-  });
-}
 // После обработчиков кнопок, чтобы смена размера экрана не мешала самому нажатию.
 document.addEventListener('click', enterFullscreen);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) state.listening?.stop(true);
 });
 
+setupSettings();
 applyCase();
 renderMenu();
 checkSupport();
-show('menu');
+// Со страницы проверки озвучки (voice-test.html) «Назад» возвращает в настройки, откуда её открыли.
+const returned = hasInnerEntry() && performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
+if (returned) renderSettings();
+show(returned ? 'settings' : 'menu');
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('./sw.js').catch(() => { /* офлайн-режим не обязателен */ });

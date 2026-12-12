@@ -2,10 +2,11 @@
 // Стратегия «сначала сеть»: свежие файлы берутся с сервера, кэш нужен только когда сети нет.
 // (Само распознавание речи без интернета всё равно не работает.)
 
-const CACHE = 'prochitaika-v8';
+const CACHE = 'prochitaika-v9';
 const ASSETS = [
   './',
   './index.html',
+  './voice-test.html',
   './css/style.css',
   './js/app.js',
   './js/words.js',

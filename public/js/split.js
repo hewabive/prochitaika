@@ -51,3 +51,14 @@ export function fusions(word) {
   }
   return parts;
 }
+
+// Строение слова, от простого к трудному:
+//   open    — каждая согласная сливается с гласной: ма-ма, со-ба-ка;
+//   closed  — одна согласная остаётся в конце слова: ко-т, ли-мо-н;
+//   cluster — согласные стоят рядом: ко-ш-ка, с-ло-н, з-ве-з-да.
+export function wordKind(word) {
+  const parts = fusions(word);
+  const single = parts.findIndex((part) => !hasVowel(part));
+  if (single < 0) return 'open';
+  return single === parts.length - 1 ? 'closed' : 'cluster';
+}
